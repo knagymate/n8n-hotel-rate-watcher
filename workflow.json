@@ -1,0 +1,342 @@
+{
+  "name": "Hotel competitor rate watcher",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 7
+            }
+          ]
+        }
+      },
+      "id": "a1",
+      "name": "Every morning",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "a2",
+      "name": "Run by hand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "destination",
+              "value": "Syntagma",
+              "type": "string"
+            },
+            {
+              "id": "2",
+              "name": "hotels",
+              "value": "Astor Hotel Athens\nThe Lekka Hotel & Spa\nAmalia Hotel Athens\nElia Ermou",
+              "type": "string"
+            },
+            {
+              "id": "3",
+              "name": "starRating",
+              "value": "4,5",
+              "type": "string"
+            },
+            {
+              "id": "4",
+              "name": "maxItems",
+              "value": 50,
+              "type": "number"
+            },
+            {
+              "id": "5",
+              "name": "alertPercent",
+              "value": 10,
+              "type": "number"
+            },
+            {
+              "id": "6",
+              "name": "currency",
+              "value": "EUR",
+              "type": "string"
+            },
+            {
+              "id": "7",
+              "name": "nights",
+              "value": 1,
+              "type": "number"
+            },
+            {
+              "id": "8",
+              "name": "adults",
+              "value": 2,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a3",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Three stays that keep the same dates from Monday to Sunday, so rates can be compared day by day.\nconst s = $('Settings').first().json;\nconst day = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;\nconst add = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);\nconst now = new Date();\nconst monday = add(now, -((now.getDay() + 6) % 7));\n\nconst stays = [\n  { label: 'Next Friday', checkIn: add(monday, 11) },\n  { label: 'Wednesday in two weeks', checkIn: add(monday, 16) },\n  { label: 'Friday in two months', checkIn: add(monday, 60) },\n];\n\nreturn stays.map(({ label, checkIn }) => ({\n  json: {\n    label,\n    input: {\n      search: s.destination,\n      checkIn: day(checkIn),\n      checkOut: day(add(checkIn, s.nights)),\n      adults: s.adults,\n      rooms: 1,\n      currency: s.currency,\n      sortBy: 'recommended',\n      starRating: String(s.starRating).split(',').map((x) => x.trim()).filter(Boolean),\n      propertyTypes: ['hotel'],\n      maxItems: s.maxItems,\n    },\n  },\n}));\n"
+      },
+      "id": "a4",
+      "name": "Pick three stays",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/knagymate~fast-agoda-scraper/run-sync-get-dataset-items",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.input) }}",
+        "options": {
+          "timeout": 300000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "id": "a5",
+      "name": "Get hotel rates",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        300
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Compares each watched hotel with its last saved rate for the same stay.\nconst s = $('Settings').first().json;\nconst stays = $('Pick three stays').all().map((i) => ({ label: i.json.label, checkIn: i.json.input.checkIn }));\nconst rates = $input.all().map((i) => i.json).filter((r) => r.name && r.checkIn);\nconst watched = String(s.hotels).split('\\n').map((x) => x.trim()).filter(Boolean);\nconst saved = $getWorkflowStaticData('global');\nsaved.rates = saved.rates || {};\n\nconst isHotel = (r, w) => (/^\\d+$/.test(w) ? String(r.propertyId) === w : r.name.toLowerCase().includes(w.toLowerCase()));\nconst money = (n) => `${Math.round(n)} ${s.currency}`;\nconst POLICY = { FreeCancellation: 'free cancellation', NonRefundable: 'non-refundable', SpecialConditions: 'special conditions' };\nconst moves = [];\nconst lines = [];\nlet firstSeen = 0;\n\nfor (const stay of stays) {\n  const list = rates.filter((r) => r.checkIn === stay.checkIn);\n  const found = [];\n  const missing = [];\n  const news = [];\n  const soldOut = [];\n  let isNew = false;\n  for (const w of watched) {\n    const r = list.find((x) => isHotel(x, w));\n    if (!r) { missing.push(w); continue; }\n    const key = `${r.propertyId}|${r.checkIn}|${s.nights}|${s.adults}|${s.currency}`;\n    const old = saved.rates[key];\n    const price = r.isSoldOut ? null : r.pricePerRoomPerNight;\n    if (price) found.push({ name: r.name, price });\n    else soldOut.push(r.name);\n    if (!old) { firstSeen++; isNew = true; }\n    else if (old.price && !price) news.push({ hotel: r.name, text: `${r.name}: sold out (was ${money(old.price)})` });\n    else if (!old.price && price) news.push({ hotel: r.name, text: `${r.name}: available again at ${money(price)}` });\n    else if (old.price && price) {\n      const change = ((price - old.price) / old.price) * 100;\n      if (Math.abs(change) >= s.alertPercent) {\n        const terms = old.policy !== r.priceCancellationPolicy ? `, terms changed: ${POLICY[old.policy] || old.policy} -> ${POLICY[r.priceCancellationPolicy] || r.priceCancellationPolicy}` : '';\n        news.push({ hotel: r.name, change: Math.round(change), text: `${r.name}: ${money(old.price)} -> ${money(price)} (${change > 0 ? '+' : ''}${Math.round(change)}%${terms})` });\n      }\n    }\n    saved.rates[key] = { price, policy: r.priceCancellationPolicy, seen: new Date().toISOString() };\n  }\n  moves.push(...news.map((n) => ({ stay: stay.label, checkIn: stay.checkIn, ...n })));\n\n  const cities = [...new Set(list.map((r) => r.address && r.address.city).filter(Boolean))];\n  lines.push(`${stay.label} (${stay.checkIn}), ${list.length} hotels${cities.length ? ` in ${cities.join(', ')}` : ''}`);\n  lines.push(...(news.length ? news.map((n) => `  * ${n.text}`) : [isNew ? '  First rates saved.' : '  No big moves.']));\n  found.sort((x, y) => x.price - y.price);\n  if (found.length) lines.push(`  Now: ${found.map((f) => `${f.name} ${money(f.price)}`).join(', ')}`);\n  if (soldOut.length) lines.push(`  Sold out: ${soldOut.join(', ')}`);\n  if (missing.length) lines.push(`  Not in the results: ${missing.join(', ')}`);\n  lines.push('');\n}\n\n// Forget stays that are over.\nconst today = new Date().toISOString().slice(0, 10);\nfor (const key of Object.keys(saved.rates)) if (key.split('|')[1] < today) delete saved.rates[key];\n\nconst subject = moves.length\n  ? `${s.destination}: ${moves.length} ${moves.length === 1 ? 'change' : 'changes'}`\n  : `${s.destination}: ${firstSeen} rates saved for comparison`;\nreturn [{ json: { report: moves.length > 0 || firstSeen > 0, subject, text: lines.join('\\n').trim(), moves } }];\n"
+      },
+      "id": "a6",
+      "name": "Compare with last run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.report }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a7",
+      "name": "Anything to report?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "you@example.com",
+        "toEmail": "you@example.com",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "a8",
+      "name": "Send email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1440,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 1. Fill in your hotels\nOne hotel per line in `hotels`: part of its name on Agoda, or its Agoda property ID. Use a district as `destination`, so the list stays short and cheap.",
+        "height": 240,
+        "width": 220,
+        "color": 4
+      },
+      "id": "s1",
+      "name": "Note 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        180,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. Add your rate source\nThis node calls my paid Agoda Actor on Apify and needs your Apify API token as a **Bearer Auth** credential. Any other source works too, see the README for the fields it must return.",
+        "height": 240,
+        "width": 240,
+        "color": 3
+      },
+      "id": "s2",
+      "name": "Note 2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        660,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 3. Choose where it goes\nSwap this for Slack, Telegram or anything else. Use `subject` and `text`.",
+        "height": 150,
+        "width": 240,
+        "color": 5
+      },
+      "id": "s3",
+      "name": "Note 3",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1380,
+        20
+      ]
+    }
+  ],
+  "connections": {
+    "Every morning": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run by hand": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Pick three stays",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick three stays": {
+      "main": [
+        [
+          {
+            "node": "Get hotel rates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get hotel rates": {
+      "main": [
+        [
+          {
+            "node": "Compare with last run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compare with last run": {
+      "main": [
+        [
+          {
+            "node": "Anything to report?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything to report?": {
+      "main": [
+        [
+          {
+            "node": "Send email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "pinData": {}
+}
