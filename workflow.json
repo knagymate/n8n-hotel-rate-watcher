@@ -37,48 +37,30 @@
           "assignments": [
             {
               "id": "1",
-              "name": "destination",
-              "value": "Syntagma",
+              "name": "hotels",
+              "value": "https://www.agoda.com/astor-hotel/hotel/athens-gr.html\nhttps://www.agoda.com/the-lekka-hotel-spa/hotel/all/athens-gr.html\nhttps://www.agoda.com/amalia-hotel-athens_44/hotel/all/athens-gr.html\n10256976",
               "type": "string"
             },
             {
               "id": "2",
-              "name": "hotels",
-              "value": "Astor Hotel Athens\nThe Lekka Hotel & Spa\nAmalia Hotel Athens\nElia Ermou",
-              "type": "string"
-            },
-            {
-              "id": "3",
-              "name": "starRating",
-              "value": "4,5",
-              "type": "string"
-            },
-            {
-              "id": "4",
-              "name": "maxItems",
-              "value": 50,
-              "type": "number"
-            },
-            {
-              "id": "5",
               "name": "alertPercent",
               "value": 10,
               "type": "number"
             },
             {
-              "id": "6",
+              "id": "3",
               "name": "currency",
               "value": "EUR",
               "type": "string"
             },
             {
-              "id": "7",
+              "id": "4",
               "name": "nights",
               "value": 1,
               "type": "number"
             },
             {
-              "id": "8",
+              "id": "5",
               "name": "adults",
               "value": 2,
               "type": "number"
@@ -98,7 +80,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Three stays that keep the same dates from Monday to Sunday, so rates can be compared day by day.\nconst s = $('Settings').first().json;\nconst day = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;\nconst add = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);\nconst now = new Date();\nconst monday = add(now, -((now.getDay() + 6) % 7));\n\nconst stays = [\n  { label: 'Next Friday', checkIn: add(monday, 11) },\n  { label: 'Wednesday in two weeks', checkIn: add(monday, 16) },\n  { label: 'Friday in two months', checkIn: add(monday, 60) },\n];\n\nreturn stays.map(({ label, checkIn }) => ({\n  json: {\n    label,\n    input: {\n      search: s.destination,\n      checkIn: day(checkIn),\n      checkOut: day(add(checkIn, s.nights)),\n      adults: s.adults,\n      rooms: 1,\n      currency: s.currency,\n      sortBy: 'recommended',\n      starRating: String(s.starRating).split(',').map((x) => x.trim()).filter(Boolean),\n      propertyTypes: ['hotel'],\n      maxItems: s.maxItems,\n    },\n  },\n}));\n"
+        "jsCode": "// Three stays that keep the same dates from Monday to Sunday, so rates can be compared day by day.\nconst s = $('Settings').first().json;\nconst day = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;\nconst add = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);\nconst now = new Date();\nconst monday = add(now, -((now.getDay() + 6) % 7));\n\nconst stays = [\n  { label: 'Next Friday', checkIn: add(monday, 11) },\n  { label: 'Wednesday in two weeks', checkIn: add(monday, 16) },\n  { label: 'Friday in two months', checkIn: add(monday, 60) },\n];\n\nreturn stays.map(({ label, checkIn }) => ({\n  json: {\n    label,\n    input: {\n      hotels: String(s.hotels).split('\\n').map((x) => x.trim()).filter(Boolean),\n      checkIn: day(checkIn),\n      checkOut: day(add(checkIn, s.nights)),\n      adults: s.adults,\n      rooms: 1,\n      currency: s.currency,\n    },\n  },\n}));\n"
       },
       "id": "a4",
       "name": "Pick three stays",
@@ -140,7 +122,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Compares each watched hotel with its last saved rate for the same stay.\nconst s = $('Settings').first().json;\nconst stays = $('Pick three stays').all().map((i) => ({ label: i.json.label, checkIn: i.json.input.checkIn }));\nconst rates = $input.all().map((i) => i.json).filter((r) => r.name && r.checkIn);\nconst watched = String(s.hotels).split('\\n').map((x) => x.trim()).filter(Boolean);\nconst saved = $getWorkflowStaticData('global');\nsaved.rates = saved.rates || {};\n\nconst isHotel = (r, w) => (/^\\d+$/.test(w) ? String(r.propertyId) === w : r.name.toLowerCase().includes(w.toLowerCase()));\nconst money = (n) => `${Math.round(n)} ${s.currency}`;\nconst POLICY = { FreeCancellation: 'free cancellation', NonRefundable: 'non-refundable', SpecialConditions: 'special conditions' };\nconst moves = [];\nconst lines = [];\nlet firstSeen = 0;\n\nfor (const stay of stays) {\n  const list = rates.filter((r) => r.checkIn === stay.checkIn);\n  const found = [];\n  const missing = [];\n  const news = [];\n  const soldOut = [];\n  let isNew = false;\n  for (const w of watched) {\n    const r = list.find((x) => isHotel(x, w));\n    if (!r) { missing.push(w); continue; }\n    const key = `${r.propertyId}|${r.checkIn}|${s.nights}|${s.adults}|${s.currency}`;\n    const old = saved.rates[key];\n    const price = r.isSoldOut ? null : r.pricePerRoomPerNight;\n    if (price) found.push({ name: r.name, price });\n    else soldOut.push(r.name);\n    if (!old) { firstSeen++; isNew = true; }\n    else if (old.price && !price) news.push({ hotel: r.name, text: `${r.name}: sold out (was ${money(old.price)})` });\n    else if (!old.price && price) news.push({ hotel: r.name, text: `${r.name}: available again at ${money(price)}` });\n    else if (old.price && price) {\n      const change = ((price - old.price) / old.price) * 100;\n      if (Math.abs(change) >= s.alertPercent) {\n        const terms = old.policy !== r.priceCancellationPolicy ? `, terms changed: ${POLICY[old.policy] || old.policy} -> ${POLICY[r.priceCancellationPolicy] || r.priceCancellationPolicy}` : '';\n        news.push({ hotel: r.name, change: Math.round(change), text: `${r.name}: ${money(old.price)} -> ${money(price)} (${change > 0 ? '+' : ''}${Math.round(change)}%${terms})` });\n      }\n    }\n    saved.rates[key] = { price, policy: r.priceCancellationPolicy, seen: new Date().toISOString() };\n  }\n  moves.push(...news.map((n) => ({ stay: stay.label, checkIn: stay.checkIn, ...n })));\n\n  const cities = [...new Set(list.map((r) => r.address && r.address.city).filter(Boolean))];\n  lines.push(`${stay.label} (${stay.checkIn}), ${list.length} hotels${cities.length ? ` in ${cities.join(', ')}` : ''}`);\n  lines.push(...(news.length ? news.map((n) => `  * ${n.text}`) : [isNew ? '  First rates saved.' : '  No big moves.']));\n  found.sort((x, y) => x.price - y.price);\n  if (found.length) lines.push(`  Now: ${found.map((f) => `${f.name} ${money(f.price)}`).join(', ')}`);\n  if (soldOut.length) lines.push(`  Sold out: ${soldOut.join(', ')}`);\n  if (missing.length) lines.push(`  Not in the results: ${missing.join(', ')}`);\n  lines.push('');\n}\n\n// Forget stays that are over.\nconst today = new Date().toISOString().slice(0, 10);\nfor (const key of Object.keys(saved.rates)) if (key.split('|')[1] < today) delete saved.rates[key];\n\nconst subject = moves.length\n  ? `${s.destination}: ${moves.length} ${moves.length === 1 ? 'change' : 'changes'}`\n  : `${s.destination}: ${firstSeen} rates saved for comparison`;\nreturn [{ json: { report: moves.length > 0 || firstSeen > 0, subject, text: lines.join('\\n').trim(), moves } }];\n"
+        "jsCode": "// Compares each hotel with its last saved rate for the same stay.\nconst s = $('Settings').first().json;\nconst stays = $('Pick three stays').all().map((i) => i.json);\nconst rates = $input.all().map((i) => i.json).filter((r) => r.name && r.checkIn);\nconst saved = $getWorkflowStaticData('global');\nsaved.rates = saved.rates || {};\n\nconst page = (url) => (String(url).match(/([^/]+)\\/hotel\\/(?:all\\/)?([^/?#]+)/) || []).slice(1).join('/');\nconst isHotel = (r, w) => (/^\\d+$/.test(w) ? String(r.propertyId) === w : page(w) && page(r.url) === page(w));\nconst money = (n) => `${Math.round(n)} ${s.currency}`;\nconst POLICY = { FreeCancellation: 'free cancellation', NonRefundable: 'non-refundable', SpecialConditions: 'special conditions' };\nconst moves = [];\nconst lines = [];\nlet firstSeen = 0;\n\nfor (const { label, input } of stays) {\n  const list = rates.filter((r) => r.checkIn === input.checkIn);\n  const news = [];\n  let isNew = false;\n  for (const r of list) {\n    const key = `${r.propertyId}|${r.checkIn}|${s.nights}|${s.adults}|${s.currency}`;\n    const old = saved.rates[key];\n    const price = r.isSoldOut ? null : r.pricePerRoomPerNight;\n    if (!old) { firstSeen++; isNew = true; }\n    else if (old.price && !price) news.push({ hotel: r.name, text: `${r.name}: sold out (was ${money(old.price)})` });\n    else if (!old.price && price) news.push({ hotel: r.name, text: `${r.name}: available again at ${money(price)}` });\n    else if (old.price && price) {\n      const change = ((price - old.price) / old.price) * 100;\n      if (Math.abs(change) >= s.alertPercent) {\n        const terms = old.policy !== r.priceCancellationPolicy ? `, terms changed: ${POLICY[old.policy] || old.policy} -> ${POLICY[r.priceCancellationPolicy] || r.priceCancellationPolicy}` : '';\n        news.push({ hotel: r.name, change: Math.round(change), text: `${r.name}: ${money(old.price)} -> ${money(price)} (${change > 0 ? '+' : ''}${Math.round(change)}%${terms})` });\n      }\n    }\n    saved.rates[key] = { price, policy: r.priceCancellationPolicy };\n  }\n  moves.push(...news.map((n) => ({ stay: label, checkIn: input.checkIn, ...n })));\n\n  lines.push(`${label} (${input.checkIn})`);\n  lines.push(...(news.length ? news.map((n) => `  * ${n.text}`) : list.length ? [isNew ? '  First rates saved.' : '  No big moves.'] : []));\n  const open = list.filter((r) => !r.isSoldOut).sort((x, y) => x.pricePerRoomPerNight - y.pricePerRoomPerNight);\n  const soldOut = list.filter((r) => r.isSoldOut).map((r) => r.name);\n  const missing = input.hotels.filter((w) => !list.some((r) => isHotel(r, w)));\n  if (open.length) lines.push(`  Now: ${open.map((r) => `${r.name} ${money(r.pricePerRoomPerNight)}`).join(', ')}`);\n  if (soldOut.length) lines.push(`  Sold out: ${soldOut.join(', ')}`);\n  if (missing.length) lines.push(`  Not found: ${missing.join(', ')}`);\n  lines.push('');\n}\n\n// Forget stays that are over.\nconst today = new Date().toISOString().slice(0, 10);\nfor (const key of Object.keys(saved.rates)) if (key.split('|')[1] < today) delete saved.rates[key];\n\nconst subject = moves.length\n  ? `Hotel rates: ${moves.length} ${moves.length === 1 ? 'change' : 'changes'}`\n  : rates.length ? `Hotel rates: ${firstSeen} saved for comparison` : 'Hotel rates: nothing found, check your hotels';\nreturn [{ json: { report: moves.length > 0 || firstSeen > 0 || !rates.length, subject, text: lines.join('\\n').trim(), moves } }];\n"
       },
       "id": "a6",
       "name": "Compare with last run",
@@ -207,7 +189,7 @@
     },
     {
       "parameters": {
-        "content": "## 1. Fill in your hotels\nOne hotel per line in `hotels`: part of its name on Agoda, or its Agoda property ID. Use a district as `destination`, so the list stays short and cheap.",
+        "content": "## 1. Add your hotels\nOne Agoda hotel link or property ID per line in `hotels`. Add your own hotel too.",
         "height": 240,
         "width": 220,
         "color": 4
